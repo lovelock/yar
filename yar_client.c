@@ -448,7 +448,13 @@ static int php_yar_client_handle(yar_client_object *client, zend_string *method,
 		flags |= YAR_PROTOCOL_PERSISTENT;
 	}
 
-	/* This is tricky to pass options in, for custom headers */
+	/* This is tricky to pass options in, for custom headers.
+	 * NOTE: transport->open() reads the connect-timeout from *err_msg (cast
+	 * to void** as the options array). On failure open() calls
+	 * spprintf(err_msg, ...), which OVERWRITES the local `msg` pointer with
+	 * a freshly allocated error string — it does NOT efree the previous
+	 * *err_msg value, so client->options stays valid and is released by the
+	 * object destructor. We efree() the error string here. */
 	msg = (char*)client->options;
 	if (UNEXPECTED(!transport->open(transport, uri, flags, &msg))) {
 		php_yar_client_trigger_error(1, YAR_ERR_TRANSPORT, msg);
@@ -674,12 +680,22 @@ int php_yar_concurrent_client_handle(yar_call_data_t *entry) /* {{{ */ {
 			return 0;
 		}
 
+		/* transport->open() reads the connect-timeout from *err_msg (cast to
+		 * void** as the options array). On failure open() calls
+		 * spprintf(err_msg, ...) which OVERWRITES the local `msg` pointer with
+		 * a freshly allocated error string — it does NOT efree the previous
+		 * *err_msg value, so entry->options stays valid and is later released
+		 * by php_yar_calldata_dtor(). We efree() the error string here. */
 		msg = (char*)entry->options;
 		if (!transport->open(transport, entry->uri, flags, &msg)) {
 			php_yar_client_trigger_error(1, YAR_ERR_TRANSPORT, msg);
 			transport->close(transport);
 			factory->destroy(transport);
 			efree(msg);
+			/* request was built at L677 before open(); the open-failure path
+			 * returns without sending, so destroy it here to avoid leaking
+			 * request + its method/parameters copies (~248 bytes/round). */
+			php_yar_request_destroy(request);
 			/* 中途某个 entry 的 open 失败(如 tcp 端口被拒):multi 与已 add 的
 			 * 前 N 个 task(各自持有 transport + php_stream + out 缓冲)必须
 			 * 一起释放,否则整批泄漏。 */

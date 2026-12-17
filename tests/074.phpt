@@ -33,8 +33,13 @@ function ecb($type, $error, $callinfo) {
 
 /* bad port: 1 号端口几乎必然没人监听 → connect 失败(RST,立即)。
  * open() 在 handle 阶段同步失败并抛 Yar_Client_Transport_Exception,
- * loop() 不会执行到 epoll 事件循环。 */
-Yar_Concurrent_Client::call("tcp://127.0.0.1:1", "pow", array(1, 1));
+ * loop() 不会执行到 epoll 事件循环。
+ *
+ * 带 YAR_OPT_TIMEOUT option:open() 失败路径需销毁已构建的 request
+ * (否则每轮泄漏 request+method+parameters 拷贝),并保留 entry->options
+ * 交由 reset() 析构释放(spprintf 不会释放 *err_msg 原值)。此用例
+ * 同时覆盖 options 析构,确保 connect 失败不泄漏。 */
+Yar_Concurrent_Client::call("tcp://127.0.0.1:1", "pow", array(1, 1), "cb", "ecb", array(YAR_OPT_TIMEOUT => 1000));
 /* 两个正常 call */
 Yar_Concurrent_Client::call(YAR_TCP_ADDRESS, "str_echo", array("ok-1"));
 Yar_Concurrent_Client::call(YAR_TCP_ADDRESS, "str_echo", array("ok-2"));
