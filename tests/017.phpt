@@ -1,5 +1,5 @@
 --TEST--
-Check for yar concurrent client with tcp rpc (socket multi)
+Check for yar concurrent client with tcp rpc
 --SKIPIF--
 <?php
 if (!extension_loaded("yar")) {
