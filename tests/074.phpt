@@ -1,0 +1,58 @@
+--TEST--
+Yar_Concurrent_Client TCP multi - connect failure isolation
+--SKIPIF--
+<?php
+if (!extension_loaded("yar")) {
+    print "skip";
+}
+?>
+--INI--
+yar.packager=php
+--FILE--
+<?php
+include "yar.inc";
+
+yar_tcp_server_start();
+
+$ok = array();
+$failed = 0;
+
+function cb($return, $callinfo) {
+    global $ok;
+    if ($callinfo) {
+        $ok[] = $return;
+    }
+}
+
+function ecb($type, $error, $callinfo) {
+    global $failed;
+    if ($callinfo) {
+        $failed++;
+    }
+}
+
+/* bad port: 1 号端口几乎必然没人监听 → connect 失败(RST,立即)。
+ * open() 在 handle 阶段同步失败并抛 Yar_Client_Transport_Exception,
+ * loop() 不会执行到 epoll 事件循环。 */
+Yar_Concurrent_Client::call("tcp://127.0.0.1:1", "pow", array(1, 1));
+/* 两个正常 call */
+Yar_Concurrent_Client::call(YAR_TCP_ADDRESS, "str_echo", array("ok-1"));
+Yar_Concurrent_Client::call(YAR_TCP_ADDRESS, "str_echo", array("ok-2"));
+
+try {
+    Yar_Concurrent_Client::loop("cb", "ecb");
+} catch (Yar_Client_Transport_Exception $e) {
+    echo "caught: " . $e->getMessage() . "\n";
+}
+
+sort($ok);
+foreach ($ok as $v) { var_dump($v); }
+echo "failed: $failed\n";
+--CLEAN--
+<?php
+include 'yar.inc';
+yar_server_cleanup();
+?>
+--EXPECTF--
+caught: Unable to connect to tcp://127.0.0.1:1 (%s)
+failed: 0
